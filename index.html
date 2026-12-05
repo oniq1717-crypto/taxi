@@ -236,8 +236,8 @@ $('pillDot').style.background = ST[1];
 const map = L.map('map', { zoomControl: false, attributionControl: true })
   .setView([CONFIG.city.lat, CONFIG.city.lon], CONFIG.city.zoom);
 L.tileLayer(dark
-  ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
-  : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+  ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+  : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
   { maxZoom: 19, subdomains: 'abcd', attribution: '© OpenStreetMap © CARTO' }).addTo(map);
 
 const fromIcon = L.divIcon({ className: '', html: '<div class="m-from"><b></b></div>', iconSize: [30, 30], iconAnchor: [15, 15] });
@@ -260,14 +260,14 @@ async function geoSearch(q) {
   if (searchCtrl) searchCtrl.abort();
   searchCtrl = new AbortController();
   const c = state.from || CONFIG.city;
-  const url = 'https://photon.komoot.io/api/?limit=7&q=' + encodeURIComponent(q) + '&lat=' + c.lat + '&lon=' + c.lon;
+  const url = 'https://photon.komoot.io/api/?lang=default&limit=7&q=' + encodeURIComponent(q) + '&lat=' + c.lat + '&lon=' + c.lon;
   const r = await fetch(url, { signal: searchCtrl.signal });
   const j = await r.json();
   return (j.features || []).map(fmt);
 }
 async function reverse(lat, lon) {
   try {
-    const r = await fetch('https://photon.komoot.io/reverse?lat=' + lat + '&lon=' + lon + '&limit=1');
+    const r = await fetch('https://photon.komoot.io/reverse?lang=default&lat=' + lat + '&lon=' + lon + '&limit=1');
     const j = await r.json();
     if (j.features && j.features.length) { const a = fmt(j.features[0]); a.lat = lat; a.lon = lon; return a; }
   } catch (e) {}

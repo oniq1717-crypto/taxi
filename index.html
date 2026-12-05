@@ -1,0 +1,562 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Такси</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+/* ===== Цвета: берутся из темы Telegram (светлая/тёмная), ниже — запасные ===== */
+:root{
+  --bg: var(--tg-theme-bg-color, #ffffff);
+  --text: var(--tg-theme-text-color, #141414);
+  --hint: var(--tg-theme-hint-color, #6b7280);
+  --card: var(--tg-theme-secondary-bg-color, #f3f4f6);
+  --line: rgba(127,127,127,.18);
+  --link: var(--tg-theme-link-color, #1c6fb8);
+  --accent: #FFCC00;          /* фирменный цвет — можно поменять */
+  --accent-text: #141414;
+  --vh: var(--tg-viewport-stable-height, 100vh);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Inter,sans-serif}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;padding:0}
+input,textarea{font:inherit;color:var(--text)}
+[hidden]{display:none!important}
+
+#map{position:fixed;inset:0;z-index:0;background:var(--card)}
+.leaflet-control-attribution{font-size:9px;opacity:.7}
+
+/* статус водителя */
+#pill{position:fixed;top:12px;left:12px;z-index:5;background:var(--bg);border-radius:20px;
+  padding:8px 14px;display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;
+  box-shadow:0 2px 12px rgba(0,0,0,.12)}
+#pill i{width:10px;height:10px;border-radius:50%;background:#1e8e3e}
+
+/* метки на карте */
+.m-from{width:30px;height:30px;border-radius:50%;background:rgba(28,111,184,.22);display:flex;align-items:center;justify-content:center}
+.m-from b{width:14px;height:14px;border-radius:50%;background:#1c6fb8;border:3px solid #fff}
+.m-to svg{display:block;filter:drop-shadow(0 2px 3px rgba(0,0,0,.3))}
+
+/* метка в центре при выборе на карте */
+#centerPin{position:fixed;left:50%;top:calc(var(--vh) / 2);z-index:4;transform:translate(-50%,-100%);pointer-events:none;transition:transform .15s}
+#centerPin.up{transform:translate(-50%,-115%)}
+#pickTop{position:fixed;top:12px;left:12px;right:12px;z-index:5;background:var(--bg);border-radius:14px;padding:12px 14px;
+  box-shadow:0 2px 12px rgba(0,0,0,.12)}
+#pickTop small{display:block;color:var(--hint);font-size:12px;margin-bottom:2px}
+#pickTop div{font-weight:600;font-size:15px}
+#pickBottom{position:fixed;left:12px;right:12px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:5;display:flex;gap:8px}
+
+/* нижняя шторка */
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--bg);border-radius:22px 22px 0 0;
+  box-shadow:0 -4px 24px rgba(0,0,0,.14);padding:10px 16px calc(16px + env(safe-area-inset-bottom));
+  display:flex;flex-direction:column;gap:12px;max-height:calc(var(--vh) - 60px);overflow-y:auto;
+  animation:up .22s ease-out}
+@keyframes up{from{transform:translateY(30px);opacity:0}to{transform:none;opacity:1}}
+.grab{width:40px;height:5px;border-radius:3px;background:var(--line);align-self:center}
+
+.route{background:var(--card);border-radius:16px;display:flex;flex-direction:column}
+.row{display:flex;align-items:center;gap:12px;padding:10px 14px;min-height:58px;text-align:left;width:100%}
+.row .t{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.row small{font-size:12px;color:var(--hint)}
+.row span{font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row span.empty{color:var(--hint);font-weight:500}
+.sep{height:1px;background:var(--line);margin-left:48px}
+
+.chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;border:1px solid var(--line);border-radius:22px;height:40px;padding:0 14px;font-size:14px;font-weight:600;
+  max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.price{display:flex;align-items:center;justify-content:space-between;border:2px solid var(--accent);border-radius:16px;padding:12px 14px}
+.price small{font-size:13px;color:var(--hint)}
+.price .big{font-size:28px;font-weight:800}
+.price s{font-size:15px;color:var(--hint);margin-left:8px}
+.badge{background:var(--text);color:var(--bg);border-radius:10px;padding:6px 10px;font-size:13px;font-weight:700;text-align:center;line-height:1.2}
+.badge em{display:block;font-style:normal;font-weight:500;font-size:11px}
+
+.seg{display:flex;gap:8px}
+.seg button{flex:1;height:44px;border-radius:12px;border:1px solid var(--line);font-size:14px;font-weight:600}
+.seg button.on{border-color:var(--text);background:color-mix(in srgb,var(--accent) 22%,var(--bg))}
+
+textarea{width:100%;min-height:44px;resize:none;border:1px solid var(--line);border-radius:12px;padding:11px 14px;background:var(--bg);font-size:15px;outline:none}
+textarea:focus{border-color:var(--accent)}
+
+.btn{height:56px;border-radius:16px;font-size:17px;font-weight:700;width:100%;transition:transform .1s,opacity .2s}
+.btn:active{transform:scale(.98)}
+.btn.main{background:var(--accent);color:var(--accent-text)}
+.btn.ghost{background:var(--card);color:var(--hint);font-size:15px;font-weight:600}
+.btn.white{background:var(--bg);box-shadow:0 2px 12px rgba(0,0,0,.12);width:auto;padding:0 20px;font-size:16px}
+.warn{font-size:13px;color:#b26a00;text-align:center}
+
+/* экран поиска */
+#search{top:56px}
+.sbar{display:flex;align-items:center;gap:6px}
+.sbar input{flex:1;height:48px;border-radius:12px;border:2px solid var(--accent);padding:0 14px;font-size:16px;outline:none;background:var(--bg)}
+.icon{width:44px;height:44px;display:flex;align-items:center;justify-content:center;flex:none}
+.act{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:14px;padding:0 14px;height:52px;font-size:15px;font-weight:600;width:100%;text-align:left}
+.res{display:flex;align-items:center;gap:12px;padding:11px 4px;min-height:58px;border-bottom:1px solid var(--line);width:100%;text-align:left}
+.res .t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.res b{font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.res small{font-size:13px;color:var(--hint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.muted{color:var(--hint);font-size:14px;padding:14px 4px}
+.skel{height:58px;border-radius:12px;margin:6px 0;background:linear-gradient(90deg,var(--card),var(--line),var(--card));background-size:200% 100%;animation:sh 1.1s infinite}
+@keyframes sh{to{background-position:-200% 0}}
+
+/* экран «отправлено» */
+#done{align-items:center;text-align:center;padding-top:24px}
+#done h2{margin:0;font-size:22px}
+#done p{margin:0;color:var(--hint)}
+</style>
+</head>
+<body>
+
+<div id="map"></div>
+<div id="pill"><i id="pillDot"></i><span id="pillText"></span></div>
+
+<!-- выбор точки на карте -->
+<div id="centerPin" hidden>
+  <svg width="36" height="46" viewBox="0 0 32 40" aria-hidden="true"><path d="M16 39C16 39 2 24 2 15a14 14 0 0 1 28 0c0 9-14 24-14 24z" fill="#141414"/><circle cx="16" cy="15" r="5" fill="#FFCC00"/></svg>
+</div>
+<div id="pickTop" hidden><small id="pickLabel">Двигайте карту — метка в центре</small><div id="pickAddr">…</div></div>
+<div id="pickBottom" hidden>
+  <button class="btn white" id="pickBack">Назад</button>
+  <button class="btn main" id="pickOk">Готово</button>
+</div>
+
+<!-- главная шторка -->
+<section class="sheet" id="main">
+  <div class="grab"></div>
+  <div class="route">
+    <button class="row" id="rowFrom">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1c6fb8" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+      <div class="t"><small>Откуда</small><span id="fromText" class="empty">Определяем местоположение…</span></div>
+    </button>
+    <div class="sep"></div>
+    <button class="row" id="rowTo">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 21s-7-7-7-12a7 7 0 0 1 14 0c0 5-7 12-7 12z"/><circle cx="12" cy="9" r="2.5"/></svg>
+      <div class="t"><small>Куда</small><span id="toText" class="empty">Куда едем?</span></div>
+    </button>
+  </div>
+
+  <div class="chips" id="recent" hidden></div>
+
+  <div id="orderBlock" hidden>
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <div class="price">
+        <div>
+          <small id="tripInfo">—</small>
+          <div><span class="big" id="price">—</span><s id="appPrice"></s></div>
+        </div>
+        <div class="badge" id="badge"></div>
+      </div>
+      <div class="seg" id="pay">
+        <button data-pay="cash" class="on">Наличные</button>
+        <button data-pay="card">Перевод на карту</button>
+      </div>
+      <label for="comment" style="position:absolute;left:-9999px">Комментарий водителю</label>
+      <textarea id="comment" rows="1" maxlength="200" placeholder="Комментарий: подъезд, детское кресло…"></textarea>
+    </div>
+  </div>
+
+  <div class="warn" id="warn" hidden></div>
+  <button class="btn main" id="orderBtn" hidden>Заказать</button>
+  <div class="btn ghost" id="hintBtn" style="display:flex;align-items:center;justify-content:center">Укажите, куда едем</div>
+</section>
+
+<!-- поиск адреса -->
+<section class="sheet" id="search" hidden>
+  <div class="sbar">
+    <button class="icon" id="searchBack" aria-label="Назад"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <label for="q" style="position:absolute;left:-9999px">Адрес</label>
+    <input id="q" type="search" autocomplete="off" enterkeyhint="search" placeholder="Улица, дом или место">
+  </div>
+  <button class="act" id="useGps" hidden>
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1c6fb8" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+    Моё местоположение
+  </button>
+  <button class="act" id="useMap">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z"/><path d="M9 3v15M15 6v15"/></svg>
+    Указать точку на карте
+  </button>
+  <div id="results"></div>
+</section>
+
+<!-- заказ отправлен (видно только при тесте в браузере; в Telegram окно закрывается) -->
+<section class="sheet" id="done" hidden>
+  <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="#1e8e3e" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M7 12l3.5 3.5L17 9"/></svg>
+  <h2>Остался один шаг</h2>
+  <p id="doneText"></p>
+  <a class="btn main" id="tgLink" style="display:flex;align-items:center;justify-content:center;text-decoration:none">Заказать через Telegram</a>
+  <a class="btn ghost" id="callLink" style="display:flex;align-items:center;justify-content:center;text-decoration:none;color:var(--text)">Позвонить водителю</a>
+  <button class="btn ghost" id="doneBack">Назад</button>
+</section>
+
+<script>
+/* ================================================================
+   НАСТРОЙКИ — меняй только этот блок
+   ================================================================ */
+const CONFIG = {
+  driverName: 'Юра',
+  baseFare: 50,        // подача, грн
+  perKm: 14,           // за километр, грн
+  minFare: 80,         // минимальная цена поездки, грн
+  discount: 15,        // насколько дешевле приложений, %
+  city: { lat: 50.58913686717717,  lon: 27.61029009648232, zoom: 13 }, // центр твоего города (сейчас Киев)
+  botUsername: 'TAXI_YRIY_BOT',  // юзернейм бота без @ — для тех, кто открыл не в Telegram
+  phone: '+380986766037',      // твой номер — кнопка «Позвонить» для тех, у кого нет Telegram
+  status: 'online',    // бот сам подставляет статус в ссылку (?status=busy), это значение по умолчанию
+  busyText: 'занят · освободится через ~20 мин'
+};
+
+/* ================================================================
+   Дальше — сам код. Трогать не обязательно.
+   ================================================================ */
+const tg = window.Telegram && window.Telegram.WebApp;
+const inTelegram = !!(tg && tg.initData);
+const $ = (id) => document.getElementById(id);
+const haptic = (t) => { try { tg && tg.HapticFeedback && (t === 'ok' ? tg.HapticFeedback.notificationOccurred('success') : tg.HapticFeedback.impactOccurred('light')); } catch (e) {} };
+
+if (tg) { try { tg.ready(); tg.expand(); tg.setHeaderColor && tg.setHeaderColor('bg_color'); } catch (e) {} }
+const dark = tg ? tg.colorScheme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+
+const state = { from: null, to: null, route: null, pay: 'cash', mode: null, pickFor: null };
+
+/* ---------- статус водителя ---------- */
+const urlStatus = new URLSearchParams(location.search).get('status');
+const status = ['online', 'busy', 'offline'].includes(urlStatus) ? urlStatus : CONFIG.status;
+const ST = { online: ['на линии · свободен', '#1e8e3e'], busy: [CONFIG.busyText, '#b26a00'], offline: ['сейчас не работает', '#c5221f'] }[status];
+$('pillText').textContent = CONFIG.driverName + ' ' + ST[0];
+$('pillDot').style.background = ST[1];
+
+/* ---------- карта ---------- */
+const map = L.map('map', { zoomControl: false, attributionControl: true })
+  .setView([CONFIG.city.lat, CONFIG.city.lon], CONFIG.city.zoom);
+L.tileLayer(dark
+  ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
+  : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+  { maxZoom: 19, subdomains: 'abcd', attribution: '© OpenStreetMap © CARTO' }).addTo(map);
+
+const fromIcon = L.divIcon({ className: '', html: '<div class="m-from"><b></b></div>', iconSize: [30, 30], iconAnchor: [15, 15] });
+const toIcon = L.divIcon({ className: 'm-to', iconSize: [32, 40], iconAnchor: [16, 40],
+  html: '<svg width="32" height="40" viewBox="0 0 32 40"><path d="M16 39C16 39 2 24 2 15a14 14 0 0 1 28 0c0 9-14 24-14 24z" fill="#141414"/><circle cx="16" cy="15" r="5" fill="#FFCC00"/></svg>' });
+let fromMarker = null, toMarker = null, routeLine = null;
+
+/* ---------- адреса (Photon / OpenStreetMap) ---------- */
+function fmt(f) {
+  const p = f.properties || {};
+  const street = [p.street, p.housenumber].filter(Boolean).join(', ');
+  const title = p.name || street || p.city || 'Точка на карте';
+  const sub = [p.name ? street : '', p.district || p.locality, p.city].filter(Boolean)
+    .filter((v, i, a) => a.indexOf(v) === i && v !== title).join(', ');
+  const [lon, lat] = f.geometry.coordinates;
+  return { title, sub, lat, lon };
+}
+let searchCtrl = null;
+async function geoSearch(q) {
+  if (searchCtrl) searchCtrl.abort();
+  searchCtrl = new AbortController();
+  const c = state.from || CONFIG.city;
+  const url = 'https://photon.komoot.io/api/?limit=7&q=' + encodeURIComponent(q) + '&lat=' + c.lat + '&lon=' + c.lon;
+  const r = await fetch(url, { signal: searchCtrl.signal });
+  const j = await r.json();
+  return (j.features || []).map(fmt);
+}
+async function reverse(lat, lon) {
+  try {
+    const r = await fetch('https://photon.komoot.io/reverse?lat=' + lat + '&lon=' + lon + '&limit=1');
+    const j = await r.json();
+    if (j.features && j.features.length) { const a = fmt(j.features[0]); a.lat = lat; a.lon = lon; return a; }
+  } catch (e) {}
+  return { title: 'Точка на карте', sub: lat.toFixed(5) + ', ' + lon.toFixed(5), lat, lon };
+}
+
+/* ---------- маршрут (OSRM) ---------- */
+function haversine(a, b) {
+  const R = 6371, rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x));
+}
+async function buildRoute() {
+  if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
+  state.route = null;
+  if (!state.from || !state.to) return render();
+  render(true);
+  const a = state.from, b = state.to;
+  let km, min, coords;
+  try {
+    const r = await fetch('https://router.project-osrm.org/route/v1/driving/' + a.lon + ',' + a.lat + ';' + b.lon + ',' + b.lat + '?overview=full&geometries=geojson');
+    const j = await r.json();
+    const rt = j.routes[0];
+    km = rt.distance / 1000; min = rt.duration / 60;
+    coords = rt.geometry.coordinates.map((p) => [p[1], p[0]]);
+  } catch (e) {
+    km = haversine(a, b) * 1.3; min = km / 30 * 60;   // запасной расчёт, если сервис маршрутов не ответил
+    coords = [[a.lat, a.lon], [b.lat, b.lon]];
+  }
+  if (state.from !== a || state.to !== b) return; // пока считали, адрес поменяли
+  state.route = { km, min };
+  routeLine = L.polyline(coords, { color: dark ? '#ffffff' : '#141414', weight: 5, opacity: .85, lineJoin: 'round' }).addTo(map);
+  fitAll();
+  render();
+}
+function fitAll() {
+  const pts = [state.from, state.to].filter(Boolean).map((p) => [p.lat, p.lon]);
+  if (!pts.length) return;
+  const sheetH = $('main').offsetHeight || 300;
+  if (pts.length === 1) { map.setView(pts[0], 16); map.panBy([0, sheetH / 2]); return; }
+  map.fitBounds(pts, { paddingTopLeft: [40, 70], paddingBottomRight: [40, sheetH + 30], maxZoom: 16 });
+}
+
+/* ---------- цена ---------- */
+function calcPrice(km) {
+  const raw = Math.max(CONFIG.minFare, CONFIG.baseFare + CONFIG.perKm * km);
+  const price = Math.round(raw / 5) * 5;
+  const app = Math.round(price / (1 - CONFIG.discount / 100) / 5) * 5;
+  return { price, app };
+}
+
+/* ---------- точки ---------- */
+function setPoint(kind, p) {
+  state[kind] = p;
+  if (kind === 'from') {
+    if (fromMarker) fromMarker.setLatLng([p.lat, p.lon]); else fromMarker = L.marker([p.lat, p.lon], { icon: fromIcon }).addTo(map);
+  } else {
+    if (toMarker) toMarker.setLatLng([p.lat, p.lon]); else toMarker = L.marker([p.lat, p.lon], { icon: toIcon }).addTo(map);
+  }
+  fitAll();
+  buildRoute();
+}
+function locate(silent) {
+  if (!navigator.geolocation) { if (!silent) alert('Геолокация недоступна'); return render(); }
+  $('fromText').textContent = 'Определяем местоположение…';
+  navigator.geolocation.getCurrentPosition(async (pos) => {
+    const a = await reverse(pos.coords.latitude, pos.coords.longitude);
+    setPoint('from', a);
+  }, () => {
+    state.gpsFailed = true; render();
+    if (!silent) alert('Не получилось определить местоположение. Разрешите доступ к геолокации или укажите адрес вручную.');
+  }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 });
+}
+
+/* ---------- недавние адреса (хранятся в Telegram или в браузере) ---------- */
+const store = {
+  get(k) { return new Promise((res) => {
+    if (tg && tg.CloudStorage && inTelegram) { try { return tg.CloudStorage.getItem(k, (e, v) => res(e ? null : v)); } catch (e) {} }
+    try { res(localStorage.getItem(k)); } catch (e) { res(null); }
+  }); },
+  set(k, v) {
+    if (tg && tg.CloudStorage && inTelegram) { try { tg.CloudStorage.setItem(k, v); return; } catch (e) {} }
+    try { localStorage.setItem(k, v); } catch (e) {}
+  }
+};
+let recent = [];
+async function loadRecent() {
+  try { recent = JSON.parse(await store.get('recent')) || []; } catch (e) { recent = []; }
+  render();
+}
+function saveRecent(p) {
+  recent = [p, ...recent.filter((r) => Math.abs(r.lat - p.lat) > 1e-4 || Math.abs(r.lon - p.lon) > 1e-4)].slice(0, 5);
+  store.set('recent', JSON.stringify(recent.map(({ title, sub, lat, lon }) => ({ title, sub, lat, lon }))));
+}
+
+/* ---------- отрисовка главной шторки ---------- */
+function render(loading) {
+  const f = $('fromText'), t = $('toText');
+  if (state.from) { f.textContent = state.from.title; f.className = ''; }
+  else { f.textContent = state.gpsFailed ? 'Укажите, откуда забрать' : 'Определяем местоположение…'; f.className = 'empty'; }
+  if (state.to) { t.textContent = state.to.title; t.className = ''; }
+  else { t.textContent = 'Куда едем?'; t.className = 'empty'; }
+
+  const rc = $('recent');
+  rc.innerHTML = '';
+  if (!state.to && recent.length) {
+    recent.forEach((p) => {
+      const b = document.createElement('button');
+      b.className = 'chip'; b.textContent = p.title;
+      b.onclick = () => { haptic(); setPoint('to', p); };
+      rc.appendChild(b);
+    });
+    rc.hidden = false;
+  } else rc.hidden = true;
+
+  const ready = state.from && state.to && state.route;
+  $('orderBlock').hidden = !(state.from && state.to);
+  if (state.from && state.to) {
+    if (state.route) {
+      const pr = calcPrice(state.route.km);
+      $('tripInfo').textContent = state.route.km.toFixed(1).replace('.', ',') + ' км · в пути ~' + Math.max(1, Math.round(state.route.min)) + ' мин';
+      $('price').textContent = pr.price + ' ₴';
+      $('appPrice').textContent = pr.app > pr.price ? pr.app + ' ₴' : '';
+      $('orderBtn').textContent = 'Заказать за ' + pr.price + ' ₴';
+    } else {
+      $('tripInfo').textContent = 'Считаем маршрут…'; $('price').textContent = '…'; $('appPrice').textContent = '';
+    }
+    $('badge').innerHTML = '−' + CONFIG.discount + '%<em>к приложениям</em>';
+    $('badge').hidden = !(CONFIG.discount > 0);
+  }
+
+  const canOrder = ready && status !== 'offline';
+  $('orderBtn').hidden = !canOrder;
+  $('hintBtn').hidden = canOrder;
+  $('hintBtn').textContent = status === 'offline' ? 'Водитель сейчас не работает'
+    : !state.from ? 'Укажите, откуда забрать'
+    : !state.to ? 'Укажите, куда едем'
+    : 'Считаем маршрут…';
+  $('warn').hidden = !(status === 'busy' && state.to);
+  $('warn').textContent = 'Водитель сейчас занят — подача может быть позже обычного.';
+}
+
+/* ---------- экраны ---------- */
+function show(screen) {
+  state.mode = screen;
+  $('main').hidden = screen !== 'main';
+  $('search').hidden = screen !== 'search';
+  $('done').hidden = screen !== 'done';
+  const pick = screen === 'pick';
+  ['centerPin', 'pickTop', 'pickBottom'].forEach((id) => $(id).hidden = !pick);
+  $('pill').hidden = pick;
+  if (tg && tg.BackButton) { try { (screen === 'search' || screen === 'pick') ? tg.BackButton.show() : tg.BackButton.hide(); } catch (e) {} }
+}
+function goBack() {
+  if (state.mode === 'pick') openSearch(state.pickFor);
+  else { show('main'); fitAll(); }
+}
+if (tg && tg.BackButton) { try { tg.BackButton.onClick(goBack); } catch (e) {} }
+
+function openSearch(kind) {
+  haptic();
+  state.pickFor = kind;
+  show('search');
+  $('q').value = '';
+  $('q').placeholder = kind === 'from' ? 'Откуда вас забрать?' : 'Куда едем? Улица, дом, место';
+  $('useGps').hidden = kind !== 'from';
+  showResults(null);
+  setTimeout(() => $('q').focus(), 150);
+}
+function showResults(list, loading) {
+  const box = $('results');
+  box.innerHTML = '';
+  if (loading) { for (let i = 0; i < 3; i++) { const s = document.createElement('div'); s.className = 'skel'; box.appendChild(s); } return; }
+  if (list === null) {
+    if (state.pickFor === 'to' && recent.length) {
+      const h = document.createElement('div'); h.className = 'muted'; h.textContent = 'Недавние'; box.appendChild(h);
+      recent.forEach((p) => box.appendChild(resItem(p)));
+    }
+    return;
+  }
+  if (!list.length) { const m = document.createElement('div'); m.className = 'muted'; m.textContent = 'Ничего не нашли. Попробуйте иначе или укажите точку на карте.'; box.appendChild(m); return; }
+  list.forEach((p) => box.appendChild(resItem(p)));
+}
+function resItem(p) {
+  const b = document.createElement('button'); b.className = 'res';
+  b.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="opacity:.5;flex:none"><path d="M12 21s-7-7-7-12a7 7 0 0 1 14 0c0 5-7 12-7 12z"/></svg><div class="t"><b></b><small></small></div>';
+  b.querySelector('b').textContent = p.title;
+  b.querySelector('small').textContent = p.sub || '';
+  b.onclick = () => choose(p);
+  return b;
+}
+function choose(p) {
+  haptic();
+  const kind = state.pickFor;
+  show('main');
+  setPoint(kind, p);
+}
+
+/* поиск с задержкой, чтобы не дёргать сервер на каждую букву */
+let timer = null;
+$('q').addEventListener('input', () => {
+  clearTimeout(timer);
+  const q = $('q').value.trim();
+  if (q.length < 3) { showResults(null); return; }
+  showResults(null, true);
+  timer = setTimeout(async () => {
+    try { showResults(await geoSearch(q)); }
+    catch (e) { if (e.name !== 'AbortError') showResults([]); }
+  }, 400);
+});
+
+/* выбор точки на карте */
+let pickTimer = null;
+function openPick() {
+  haptic();
+  show('pick');
+  $('q').blur();
+  $('pickLabel').textContent = state.pickFor === 'from' ? 'Откуда забрать — двигайте карту' : 'Куда едем — двигайте карту';
+  const start = state[state.pickFor] || state.from || CONFIG.city;
+  map.setView([start.lat, start.lon], 17);
+  updatePickAddr();
+}
+async function updatePickAddr() {
+  if (state.mode !== 'pick') return;
+  const c = map.getCenter();
+  $('pickAddr').textContent = '…';
+  const a = await reverse(c.lat, c.lng);
+  if (state.mode === 'pick') { state.pickCandidate = a; $('pickAddr').textContent = a.title + (a.sub ? ', ' + a.sub : ''); }
+}
+map.on('movestart', () => { if (state.mode === 'pick') $('centerPin').classList.add('up'); });
+map.on('moveend', () => {
+  if (state.mode !== 'pick') return;
+  $('centerPin').classList.remove('up');
+  clearTimeout(pickTimer); pickTimer = setTimeout(updatePickAddr, 300);
+});
+$('pickOk').onclick = async () => {
+  const c = map.getCenter();
+  let a = state.pickCandidate;
+  if (!a || Math.abs(a.lat - c.lat) > 1e-5 || Math.abs(a.lon - c.lng) > 1e-5) a = await reverse(c.lat, c.lng);
+  choose(a);
+};
+$('pickBack').onclick = goBack;
+
+/* ---------- кнопки ---------- */
+$('rowFrom').onclick = () => openSearch('from');
+$('rowTo').onclick = () => openSearch('to');
+$('searchBack').onclick = goBack;
+$('useMap').onclick = openPick;
+$('useGps').onclick = () => { show('main'); locate(false); };
+$('pay').onclick = (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  haptic(); state.pay = b.dataset.pay;
+  [...$('pay').children].forEach((x) => x.classList.toggle('on', x === b));
+};
+$('comment').addEventListener('input', (e) => { e.target.style.height = 'auto'; e.target.style.height = e.target.scrollHeight + 'px'; });
+$('doneBack').onclick = () => { show('main'); fitAll(); };
+
+/* ---------- отправка заказа в бота ---------- */
+$('orderBtn').onclick = () => {
+  if (!state.route) return;
+  const pr = calcPrice(state.route.km);
+  const order = {
+    v: 1,
+    from: { a: state.from.title + (state.from.sub ? ', ' + state.from.sub : ''), lat: +state.from.lat.toFixed(6), lon: +state.from.lon.toFixed(6) },
+    to: { a: state.to.title + (state.to.sub ? ', ' + state.to.sub : ''), lat: +state.to.lat.toFixed(6), lon: +state.to.lon.toFixed(6) },
+    km: +state.route.km.toFixed(1),
+    min: Math.round(state.route.min),
+    price: pr.price,
+    pay: state.pay,
+    comment: $('comment').value.trim().slice(0, 200)
+  };
+  saveRecent(state.to);
+  haptic('ok');
+  if (inTelegram) {
+    try { tg.sendData(JSON.stringify(order)); return; } catch (e) {}
+  }
+  // открыли не в Telegram: предлагаем Telegram или звонок
+  $('doneText').textContent = order.from.a + ' → ' + order.to.a + ', ' + order.price + ' ₴. Отправьте заказ через Telegram или позвоните водителю.';
+  $('tgLink').href = 'https://t.me/' + CONFIG.botUsername + '?start=order';
+  $('callLink').href = 'tel:' + CONFIG.phone;
+  show('done');
+};
+
+/* ---------- старт ---------- */
+show('main');
+render();
+loadRecent();
+locate(true);
+</script>
+</body>
+</html>
